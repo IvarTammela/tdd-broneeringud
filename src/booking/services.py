@@ -8,8 +8,8 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
-from booking.errors import BookingError, CourtAlreadyBooked
-from booking.models import Booking, BookingStatus, Court
+from booking.errors import BookingError, CancellationTooLate, CourtAlreadyBooked
+from booking.models import Booking, BookingStatus, Court, Member, Refund
 
 MIN_HOURS = 1
 MAX_HOURS = 3
@@ -60,3 +60,24 @@ class BookingService:
             Booking.end > start,
         )
         return self.session.scalar(query.limit(1)) is not None
+
+    def cancel(self, booking_id):
+        booking = self.session.get(Booking, booking_id)
+        if booking is None:
+            raise BookingError("Broneeringut ei leitud.")
+        if booking.status == BookingStatus.CANCELLED:
+            raise BookingError("Broneering on juba tühistatud.")
+        if booking.start - self.clock.now() < timedelta(hours=24):
+            raise CancellationTooLate("Tühistada saab kuni 24 tundi enne algust.")
+        try:
+            booking.status = BookingStatus.CANCELLED
+            refund = Refund(id=self.ids.new_id(), booking_id=booking.id,
+                            amount_cents=booking.price_cents, created_at=self.clock.now())
+            self.session.add(refund)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        member = self.session.get(Member, booking.member_id)
+        self.notifier.send(member.email, "Broneering tühistatud",
+                           f"Tagastame {booking.price_cents / 100:.2f} eurot.")

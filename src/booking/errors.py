@@ -7,3 +7,7 @@ class BookingError(Exception):
 
 class CourtAlreadyBooked(BookingError):
     pass
+
+
+class CancellationTooLate(BookingError):
+    pass
