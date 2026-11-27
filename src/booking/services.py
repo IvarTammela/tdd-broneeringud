@@ -10,7 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from booking.errors import BookingError, CancellationTooLate, CourtAlreadyBooked
-from booking.models import Booking, BookingStatus, Court, Refund
+from booking.models import Booking, BookingStatus, Court, Member, Refund
+from booking.pricing import price_cents
 
 MIN_HOURS = 1
 MAX_HOURS = 3
@@ -33,6 +34,7 @@ class BookingService:
             raise CourtAlreadyBooked("Väljak on sel ajal juba broneeritud.")
 
         court = self.session.get(Court, court_id)
+        member = self.session.get(Member, member_id)
         booking = Booking(
             id=self.ids.new_id(),
             court_id=court_id,
@@ -40,7 +42,7 @@ class BookingService:
             start=start,
             end=end,
             status=BookingStatus.ACTIVE,
-            price_cents=court.hourly_price_cents * hours,
+            price_cents=price_cents(court.hourly_price_cents, start, hours, member.has_membership),
         )
         self.session.add(booking)
         self.session.commit()
