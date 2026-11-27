@@ -7,12 +7,14 @@ seega testides saab need asendada mock'idega ilma koodi muutmata.
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.orm import joinedload
 
-from booking.errors import BookingError, CourtAlreadyBooked
-from booking.models import Booking, BookingStatus, Court
+from booking.errors import BookingError, CancellationTooLate, CourtAlreadyBooked
+from booking.models import Booking, BookingStatus, Court, Refund
 
 MIN_HOURS = 1
 MAX_HOURS = 3
+CANCELLATION_DEADLINE = timedelta(hours=24)
 
 
 class BookingService:
@@ -60,3 +62,57 @@ class BookingService:
             Booking.end > start,
         )
         return self.session.scalar(query.limit(1)) is not None
+
+    # --- F2: tühista broneering ---
+
+    def cancel(self, booking_id: str) -> Refund:
+        booking = self._load_for_cancellation(booking_id)
+        self._check_can_cancel(booking)
+
+        # Staatuse muutus ja tagasimakse on üks tehing: kui midagi läheb valesti,
+        # võetakse mõlemad tagasi ja broneering jääb aktiivseks.
+        try:
+            booking.status = BookingStatus.CANCELLED
+            refund = Refund(
+                id=self.ids.new_id(),
+                booking_id=booking.id,
+                amount_cents=booking.price_cents,
+                created_at=self.clock.now(),
+            )
+            self.session.add(refund)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+
+        # E-kiri alles pärast edukat commit'i: kirja ei saadeta tühistamisest, mida ei toimunud.
+        self._notify_cancelled(booking, refund)
+        return refund
+
+    def _load_for_cancellation(self, booking_id: str) -> Booking:
+        # Eager loading: e-kirja jaoks on alati vaja liiget ja väljakut,
+        # joinedload toob need sama päringuga (lazy teeks 2 lisapäringut).
+        query = (
+            select(Booking)
+            .where(Booking.id == booking_id)
+            .options(joinedload(Booking.member), joinedload(Booking.court))
+        )
+        booking = self.session.scalar(query)
+        if booking is None:
+            raise BookingError("Broneeringut ei leitud.")
+        return booking
+
+    def _check_can_cancel(self, booking: Booking) -> None:
+        if booking.status == BookingStatus.CANCELLED:
+            raise BookingError("Broneering on juba tühistatud.")
+        if booking.start - self.clock.now() < CANCELLATION_DEADLINE:
+            raise CancellationTooLate("Tühistada saab kuni 24 tundi enne algust.")
+
+    def _notify_cancelled(self, booking: Booking, refund: Refund) -> None:
+        self.notifier.send(
+            booking.member.email,
+            "Broneering tühistatud",
+            f"Tere, {booking.member.name}!\n\n"
+            f"Sinu broneering ({booking.court.name}, {booking.start:%d.%m.%Y %H:%M}) on tühistatud.\n"
+            f"Tagastame {refund.amount_cents / 100:.2f} eurot.",
+        )
