@@ -1,0 +1,13 @@
+[project]
+name = "tdd-broneeringud"
+version = "1.0.0"
+description = "Spordisaali väljakute broneerimine: TDD, SQLAlchemy ORM, Alembic migratsioonid, mock'id"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["src/booking"]
